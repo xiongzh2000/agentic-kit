@@ -68,7 +68,14 @@ void tai_emit_disconnect(tai_ctx_t *ctx, uint8_t reason,
 static inline int ctx_io_send(tai_ctx_t *ctx, const uint8_t *buf, size_t len)
 {
     if (!ctx->disable_tls) {
+        uint64_t t0 = ctx->pal->time_ms();
         int r = tls_write(ctx->tls, buf, len, 10000);
+        uint64_t dt = ctx->pal->time_ms() - t0;
+        if (dt > 500) {
+            TAI_LOGW(ctx->pal, TAG,
+                     "tls_write SLOW: %llu ms for %u bytes (tx stalled?)",
+                     (unsigned long long)dt, (unsigned)len);
+        }
         return (r == TLS_OK) ? TAI_OK : TAI_ERR_NET;
     }
 
@@ -153,6 +160,15 @@ static void log_send_packet(tai_ctx_t *ctx,
  * ========================================================================= */
 #define TAI_FRAME_HDR_LEN 5
 
+/* Small frames (audio chunks, pings, control packets) are assembled into one
+ * contiguous buffer and emitted as a SINGLE TLS write. Emitting them as the
+ * 2-3 scatter-gather writes below multiplies TLS records ~3x (~75 tiny
+ * ssl_write calls/sec during full-duplex chat), which starves the receive
+ * worker on constrained targets (ESP32/lwIP) and eventually wedges the
+ * downstream stream. Large frames (images, big JSON) keep the zero-copy
+ * scatter-gather path -- the copy cost only matters when it is small. */
+#define TAI_SG_SMALL_FRAME 512
+
 /* Emit one frame. The application-header bytes (hdr_len of them) are already at
  * ctx->tx_hdr_buf + 5; hdr_len is 0 for non-first fragments. pay/pay_len is the
  * payload slice for this frame (zero-copy, from the caller's buffer). */
@@ -177,6 +193,16 @@ static int send_one_frame_sg(tai_ctx_t *ctx, uint8_t frag_flag, uint16_t seq,
             TAI_LOGE(ctx->pal, TAG, "frame HMAC sign failed: %d", rc);
             return rc;                               /* pre-wire: recoverable */
         }
+    }
+
+    /* Small frame: one contiguous write (one TLS record on the wire). */
+    size_t total = head_len + pay_len + ctx->sig_len;
+    if (total <= TAI_SG_SMALL_FRAME) {
+        uint8_t buf[TAI_SG_SMALL_FRAME];
+        memcpy(buf, head, head_len);
+        if (pay_len) memcpy(buf + head_len, pay, pay_len);
+        if (ctx->sig_len) memcpy(buf + head_len + pay_len, ctx->tx_sig, ctx->sig_len);
+        return (ctx_io_send(ctx, buf, total) == TAI_OK) ? TAI_OK : TAI_ERR_NET;
     }
 
     /* From here on, any failure has committed bytes to the wire and desyncs the
