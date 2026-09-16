@@ -5,6 +5,13 @@
  * mqtt.c / http_client_interface.c.  See tls.h for the contract and I/O model.
  */
 
+/* Diagnostic build only: reach into mbedtls_ssl_context to dump the offending
+ * record header when a read fails.  Must precede any mbedtls header include.
+ * Enable with -DTLS_DIAG_RECORD_HDR; no effect on a normal build. */
+#ifdef TLS_DIAG_RECORD_HDR
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS
+#endif
+
 #include "tls.h"
 #include "log.h"
 #include "rng.h"
@@ -353,6 +360,29 @@ int tls_read(tls_t *t, uint8_t *buf, size_t len, uint32_t timeout_ms)
              * before collapsing to TLS_ERR_NET, which otherwise hides which
              * fault occurred from callers that only see -3. */
             log_emit(LOG_ERROR, "[tls] read failed: -0x%04X", (unsigned)-n);
+#ifdef TLS_DIAG_RECORD_HDR
+            /* Dump the raw 5-byte record header mbedTLS choked on, plus how
+             * much it had buffered.  Reading these needs no mbedTLS debug build.
+             *   hdr[0]    = content type (0x17 appdata, 0x15 alert, 0x16 hs)
+             *   hdr[1..2] = version      (0x03 0x03 = TLS 1.2)
+             *   hdr[3..4] = length, big endian
+             * A plausible header with an oversized length points at a length /
+             * buffer limit; garbage bytes point at a desynced stream. */
+            {
+                const unsigned char *h = t->ssl.in_hdr;
+                if (h) {
+                    log_emit(LOG_ERROR,
+                              "[tls-diag] err=-0x%04X hdr=%02X %02X %02X %02X %02X"
+                              " reclen=%u in_left=%u in_msglen=%u in_msgtype=%d",
+                              (unsigned)(-n),
+                              h[0], h[1], h[2], h[3], h[4],
+                              (unsigned)((h[3] << 8) | h[4]),
+                              (unsigned)t->ssl.in_left,
+                              (unsigned)t->ssl.in_msglen,
+                              t->ssl.in_msgtype);
+                }
+            }
+#endif
             return TLS_ERR_NET;
         }
 
