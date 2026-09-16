@@ -43,3 +43,7 @@ Testing
 spec
 
 .codegraph/
+
+# Local agent context files
+AGENTS.md
+CLAUDE.md
