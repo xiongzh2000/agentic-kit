@@ -1,7 +1,7 @@
 #include "iot_ota.h"
 #include "atop.h"
 #include "iot_dp_internal.h"
-#include "iot_config_defaults.h"
+#include "iot_internal.h"
 
 #include <string.h>
 
@@ -67,7 +67,7 @@ int iot_ota_check_upgrade(iot_client_t *client, int channel,
     ota_upgrade_response_t resp = {0};
     int rt = atop_upgrade_get(client->pal, &req, &resp);
     if (rt != OPRT_OK) {
-        log_error("atop_upgrade_get failed: %d", rt);
+        IOT_LOGE("atop_upgrade_get failed: %d", rt);
         return rt;
     }
 

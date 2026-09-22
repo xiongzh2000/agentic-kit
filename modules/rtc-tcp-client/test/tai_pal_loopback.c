@@ -272,10 +272,10 @@ static void lb_hs_feed(const uint8_t *buf, size_t len)
     if (tai_frame_decode(g_hs.acc, need, 0, &frag, &fseq, &pl, &pl_len) != TAI_OK) {
         g_hs.done = 1; return;
     }
-    uint8_t pkt_type; tai_attr_t attrs[TAI_MAX_ATTRS]; int na = 0;
+    uint8_t pkt_type; tai_attr_t attrs[AGENTIC_KIT_TAI_MAX_ATTRS]; int na = 0;
     const uint8_t *payload; size_t payload_len;
     if (tai_packet_decode(TAI_VER_21, pl, pl_len, &pkt_type,
-                          attrs, TAI_MAX_ATTRS, &na, &payload, &payload_len) != TAI_OK
+                          attrs, AGENTIC_KIT_TAI_MAX_ATTRS, &na, &payload, &payload_len) != TAI_OK
         || pkt_type != TAI_PKT_CLIENT_HELLO) {
         g_hs.done = 1; return;
     }
@@ -500,25 +500,6 @@ static int lb_thread_join(void *handle)
 }
 
 /* =========================================================================
- * Logging -- suppressed by default. Set TAI_LOOPBACK_VERBOSE=1 to enable.
- * ========================================================================= */
-static void lb_log(log_level_t level, const char *fmt, va_list args)
-{
-    static int checked = 0, enabled = 0;
-    if (!checked) {
-        const char *v = getenv("TAI_LOOPBACK_VERBOSE");
-        enabled = (v && v[0] && v[0] != '0');
-        checked = 1;
-    }
-    if (!enabled) return;
-    static const char *lvl[] = { "?", "E", "W", "I", "D" };
-    const char *l = (level >= 1 && level <= 4) ? lvl[level] : "?";
-    char msg[1024];
-    vsnprintf(msg, sizeof msg, fmt ? fmt : "", args);
-    fprintf(stderr, "[TAI/%s] %s\n", l, msg);
-}
-
-/* =========================================================================
  * Factory
  * ========================================================================= */
 static const pal_t g_loopback_pal = {
@@ -541,6 +522,5 @@ static const pal_t g_loopback_pal = {
 const pal_t *tai_pal_loopback(void)
 {
     lb_init_once();
-    log_set_handler(lb_log);
     return &g_loopback_pal;
 }

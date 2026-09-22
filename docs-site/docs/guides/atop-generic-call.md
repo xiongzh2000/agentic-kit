@@ -12,7 +12,7 @@ SDK 为其中一部分接口提供了**具名接口**（`iot_ota_*`、`iot_dp_*`
 
 签名、请求体 AES-GCM 加密、TLS、host 解析、信封解析都在 SDK 内部完成，**设备密钥不会离开 SDK**。
 
-## 先确认有没有具名接口
+## 先确认有没有具名接口 {#先确认有没有具名接口}
 
 已经封装好的接口不要用通用入口重新实现——它们额外处理了云端返回的各种变体，并且有单测覆盖：
 
@@ -27,7 +27,7 @@ SDK 为其中一部分接口提供了**具名接口**（`iot_ota_*`、`iot_dp_*`
 | `thing.device.opensdk.active` | 2.0 | `iot_client_init_on_boarding()` |
 | `tuya.device.meta.save` | 1.0 | 激活流程内部调用 |
 
-## 什么时候该要一个具名接口
+## 什么时候该要一个具名接口 {#什么时候该要一个具名接口}
 
 通用入口是逃生通道，不是首选。满足下面**任意一条**时，这个接口值得进 SDK 变成具名接口，欢迎提 issue：
 
@@ -37,7 +37,7 @@ SDK 为其中一部分接口提供了**具名接口**（`iot_ota_*`、`iot_dp_*`
 
 三条都不满足的接口，留在业务层用通用入口调是合适的终态，不是技术债。
 
-## API
+## API {#api}
 
 ```c
 #include "iot_atop.h"
@@ -61,7 +61,7 @@ int  iot_atop_call(iot_client_t *client,
 void iot_atop_response_free(iot_client_t *client, iot_atop_response_t *response);
 ```
 
-## 示例
+## 示例 {#示例}
 
 ```c
 #include "iot_atop.h"
@@ -76,6 +76,7 @@ iot_atop_request_t  req  = { .api     = "tuya.device.schema.newest.get",
                              .data    = body };
 iot_atop_response_t resp = {0};
 
+/* 出错路径用 SDK 公共日志门面 log_tag_*（应用代码可直接调用，与 SDK 日志同一编译期上限与分发） */
 int rc = iot_atop_call(client, &req, &resp);
 if (rc == OPRT_OK) {
     if (resp.result != NULL) {
@@ -83,16 +84,16 @@ if (rc == OPRT_OK) {
     }
 } else if (rc == OPRT_ATOP_BUSINESS_ERROR) {
     /* 请求到达了云端，被云端拒绝 —— error_code 说明原因 */
-    log_error("rejected: %s (%s)", resp.error_code, resp.error_msg);
+    log_tag_error("app", "rejected: %s (%s)", resp.error_code, resp.error_msg);
 } else {
     /* 传输层失败：DNS / TLS / HTTP / 解密 */
-    log_error("call failed: %d", rc);
+    log_tag_error("app", "call failed: %d", rc);
 }
 
 iot_atop_response_free(client, &resp);   /* 每条路径都要调，包括失败路径 */
 ```
 
-## 返回值：区分"云端拒绝"和"没连上"
+## 返回值：区分"云端拒绝"和"没连上" {#返回值区分云端拒绝和没连上}
 
 这是使用通用入口时最重要的一点。你调的接口 SDK 并不认识，所以 SDK 无法替你判断业务是否成功，**云端自己的 errorCode 是唯一可靠的线索**：
 
@@ -106,11 +107,11 @@ iot_atop_response_free(client, &resp);   /* 每条路径都要调，包括失败
 
 `error_code[0] == '\0'` 等价于"业务成功"。
 
-## 限制
+## 限制 {#限制}
 
 **只支持已激活的设备。** 通用入口用 `devid` + `secret_key` 签名。激活本身用的是 `uuid` + `authkey`，是另一条路径，仍然只能通过 `iot_client_init_on_boarding()` 走。在没有凭据的 client 上调用返回 `OPRT_UNINITIALIZED`。
 
-**单次响应不能超过 4096 字节，连 HTTP 头一起算。** 状态行、响应头和加密后的响应体共用一个固定大小的缓冲区（`RESPONSE_BUFFER_SIZE`，`http_client_interface.c`），没有分段续读。溢出时底层 coreHTTP 返回 `HTTPInsufficientMemory`，SDK 把它折叠成 `OPRT_COMMUNICATION_ERROR`——和"socket 断了"是同一个返回值，而 coreHTTP 自己的解释性日志在本项目里被编译掉了（`HTTP_DO_NOT_USE_CUSTOM_CONFIG`），所以现场只看得到一次"传输层失败"，重试也不会好。扣掉响应头、base64 膨胀和信封字段，**解密后 JSON 的实际上限约 2.8 KB**。返回定长字段的接口绰绰有余；返回列表、DP schema 这类长度随产品增长的接口很容易撞上——遇到这种接口请提 issue，把它变成具名接口的同一个改动里需要把这个常量一起抬上去。
+**单次响应不能超过 4096 字节，连 HTTP 头一起算。** 状态行、响应头和加密后的响应体共用一个固定大小的缓冲区（`AGENTIC_KIT_RESPONSE_BUFFER_SIZE`，默认值与调整说明见 `modules/iot-client/include/iot_client_config_defaults.h`），没有分段续读。溢出时底层 coreHTTP 返回 `HTTPInsufficientMemory`，SDK 把它折叠成 `OPRT_COMMUNICATION_ERROR`——和"socket 断了"是同一个返回值，而 coreHTTP 自己的解释性日志在本项目里被编译掉了（`HTTP_DO_NOT_USE_CUSTOM_CONFIG`），所以现场只看得到一次"传输层失败"，重试也不会好。扣掉响应头、base64 膨胀和信封字段，**解密后 JSON 的实际上限约 2.8 KB**。返回定长字段的接口绰绰有余；返回列表、DP schema 这类长度随产品增长的接口很容易撞上——遇到这种接口请提 issue，把它变成具名接口的同一个改动里需要把这个常量一起抬上去。
 
 **请求体原样透传。** SDK 不会改写你的请求体，所以接口要求的字段必须自己带齐——**包括大多数 ATOP 接口在请求体里要求的 `t` 时间戳字段**。SDK 只校验到"能解析成 JSON 对象"为止，目的是把手误变成一个立刻返回的 `OPRT_INVALID_PARAMETER`，而不是花一次 HTTPS 往返换一句含义模糊的云端拒绝。
 

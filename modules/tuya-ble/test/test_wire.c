@@ -3,6 +3,7 @@
 #include "tuya_ble_prov.h"
 #include "tuya_ble_bigdata.h"
 #include "log.h"
+#include "test_log.h"
 #include "mbedtls/aes.h"
 #include "mbedtls/md5.h"
 #include <stdio.h>
@@ -177,6 +178,37 @@ static int transport_errors_and_timeout(void) {
     uint8_t overshoot[]={0,1,0x40,1,2};CHECK(tuya_ble_prov_on_data(&s,overshoot,5)<0);
     uint8_t varint[]={0x80,0x80,0x80,0x80};CHECK(tuya_ble_prov_on_data(&s,varint,4)<0);return 0;
 }
+static int transport_version_compatibility(void)
+{
+    for (unsigned version = 0; version < 16; version++) {
+        tuya_ble_prov_state_t state;
+        peer_t peer;
+        uint8_t key[16], wire[512], plain[512], size[2] = {0, 244};
+        CHECK(!setup(&state, &peer, key));
+        size_t n = packet(wire + 3, 0, 1, size, sizeof(size), key, 0);
+        CHECK(n == 33);
+        wire[0] = 0;
+        wire[1] = (uint8_t)n;
+        wire[2] = (uint8_t)((version << 4) | 15);
+        int rc = tuya_ble_prov_on_data(&state, wire, n + 3);
+        if (version < 2) {
+            CHECK(rc < 0 && !state.handshake_ready && !peer.complete);
+            CHECK(!state.rx_len && !state.rx_total_len && !state.rx_next_subpkg);
+            CHECK(!state.last_rx_sn);
+        } else {
+            CHECK(!rc && state.handshake_ready && peer.complete == 1);
+            CHECK(state.last_rx_sn == 1);
+            CHECK(!crypt(0, key, peer.packet[0] + 1, peer.packet[0] + 17,
+                         peer.sizes[0] - 17, plain));
+            CHECK(plain[8] == 0 && plain[9] == 0 && plain[7] == 1);
+            CHECK(plain[10] == 0 && plain[11] == 135);
+            CHECK(crc(plain, 147) == ((uint16_t)plain[147] << 8 | plain[148]));
+        }
+        tuya_ble_prov_close(&state);
+    }
+    return 0;
+}
+
 static int backpressure(void) {
     tuya_ble_prov_state_t s;peer_t p;uint8_t k[16],wire[512],size[2]={0,244};CHECK(!setup(&s,&p,k));
     p.busy=1;CHECK(!deliver(&s,wire,packet(wire,0,1,size,2,k,0),20));CHECK(s.tx_count==1&&p.complete==0);
@@ -304,15 +336,6 @@ static int pending_credentials_are_not_replaced(void)
 }
 
 static unsigned transport_log_flags;
-static void capture_transport_log(log_level_t level, const char *fmt, va_list args)
-{
-    char message[256];
-    vsnprintf(message, sizeof(message), fmt, args);
-    if (level != LOG_WARN || !strstr(message, "[ble] [TRSMITR]")) return;
-    if (strstr(message, "out-of-order")) transport_log_flags |= 1;
-    if (strstr(message, "RX transfer expired")) transport_log_flags |= 2;
-    if (strstr(message, "TX stalled")) transport_log_flags |= 4;
-}
 
 static int transport_warnings_reach_log_facade(void)
 {
@@ -322,10 +345,12 @@ static int transport_warnings_reach_log_facade(void)
     CHECK(!setup(&state, &peer, key));
     uint8_t first[] = {0, 10, 0x40, 0xaa};
     uint8_t skipped[] = {2, 0xbb};
-    log_level_t saved_level = log_get_level();
+    /* Capture the window, then scan it with the filter the old in-handler
+     * pass applied: the three phrases below exist only in [TRSMITR]
+     * warns, so substring hits are warn hits. */
+    char captured[4096];
     transport_log_flags = 0;
-    log_set_level(LOG_WARN);
-    log_set_handler(capture_transport_log);
+    test_log_capture_begin(captured, sizeof captured);
     int start = tuya_ble_prov_on_data(&state, first, sizeof(first));
     int invalid = tuya_ble_prov_on_data(&state, skipped, sizeof(skipped));
     int restart = tuya_ble_prov_on_data(&state, first, sizeof(first));
@@ -333,8 +358,10 @@ static int transport_warnings_reach_log_facade(void)
     peer.busy = 1;
     int queued = tuya_ble_prov_send_frame(&state, 0x001e, NULL, 0, TUYA_BLE_ENCRYPTION_MODE_NONE);
     int stalled = tuya_ble_prov_tick(&state, 20000);
-    log_set_handler(NULL);
-    log_set_level(saved_level);
+    test_log_capture_end();
+    if (strstr(captured, "out-of-order")) transport_log_flags |= 1;
+    if (strstr(captured, "RX transfer expired")) transport_log_flags |= 2;
+    if (strstr(captured, "TX stalled")) transport_log_flags |= 4;
     CHECK(!start && invalid < 0 && !restart && !expired && !queued && stalled < 0);
     CHECK(transport_log_flags == 7);
     return 0;
@@ -458,6 +485,7 @@ int test_wire(void)
     RUN(unauthorized_and_invalid);
     RUN(malformed_credentials);
     RUN(transport_errors_and_timeout);
+    RUN(transport_version_compatibility);
     RUN(backpressure);
     RUN(aligned_crc_padding);
     RUN(strict_pkcs7_full_padding_block);

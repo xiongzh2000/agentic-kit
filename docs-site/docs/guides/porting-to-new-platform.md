@@ -8,7 +8,7 @@ sidebar_position: 3
 
 RTC TCP Client 通过 PAL（Platform Abstraction Layer）实现跨平台移植。将 SDK 移植到新平台只需实现 `pal.h` 中定义的接口。
 
-## PAL 接口总览
+## PAL 接口总览 {#pal-接口总览}
 
 | 接口类别 | 函数 | 说明 |
 |----------|------|------|
@@ -20,13 +20,13 @@ RTC TCP Client 通过 PAL（Platform Abstraction Layer）实现跨平台移植�
 
 > **注意：** PAL 只需实现原始 TCP（`tcp_*`）、轮询（`tcp_poll`）、互斥锁（`mutex_*`）和时间（`time_ms`）等接口，无需在 PAL 中实现 TLS。TLS 现位于共享库 `common/tls.c`（TLS-over-TCP，被 iot-client 的 mqtt/http 与 rtc-tcp-client 共用；rtc-tcp-client 旧的 `src/tai_tls.c` 已删除）。TLS 握手在内部复用 PAL 的 `tcp_poll` / `mutex_*` / `time_ms`，因此这些 PAL 接口必须正确实现。
 
-### 随机数 (RNG)
+### 随机数 (RNG) {#随机数-rng}
 
 `common/rng.c` 是进程级唯一的 CTR-DRBG，在启动时由 `tai_ctx_init()`（以及 iot-client 的初始化）调用 `rng_init()` 仅播种一次。它**要求** PAL 提供 `mutex_create`（见 `rng.c:51`）：若 PAL 缺少 `mutex_create`，`rng_init()` 会直接失败（fail closed），整个初始化随之失败。
 
-## 移植步骤
+## 移植步骤 {#移植步骤}
 
-### 1. 实现 PAL 接口
+### 1. 实现 PAL 接口 {#1-实现-pal-接口}
 
 创建一个 `pal_xxx.c` 文件，实现所有 PAL 函数并填充 `pal_t` 结构体：
 
@@ -59,7 +59,7 @@ const pal_t my_platform_pal = {
 };
 ```
 
-### 2. 传入配置
+### 2. 传入配置 {#2-传入配置}
 
 ```c
 tai_config_t cfg = {
@@ -68,13 +68,13 @@ tai_config_t cfg = {
 };
 ```
 
-### 3. 编译集成
+### 3. 编译集成 {#3-编译集成}
 
 将 `modules/rtc-tcp-client/src/` 下的源文件和你的 PAL 实现一起编译即可。
 
-## 平台实现参考
+## 平台实现参考 {#平台实现参考}
 
-### ESP-IDF
+### ESP-IDF {#esp-idf}
 
 | PAL 接口 | ESP-IDF 实现 |
 |----------|-------------|
@@ -86,7 +86,7 @@ tai_config_t cfg = {
 
 现成实现参考：`pal/pal_freertos.c` 和 `examples/esp-idf/components/agentic_kit/`
 
-### Linux / macOS (POSIX)
+### Linux / macOS (POSIX) {#linux--macos-posix}
 
 | PAL 接口 | POSIX 实现 |
 |----------|-----------|
@@ -98,7 +98,7 @@ tai_config_t cfg = {
 
 现成实现参考：`pal/pal_posix.c`
 
-### FreeRTOS（通用）
+### FreeRTOS（通用） {#freertos通用}
 
 | PAL 接口 | FreeRTOS 实现 |
 |----------|--------------|
@@ -110,23 +110,23 @@ tai_config_t cfg = {
 
 TCP 部分取决于具体的网络协议栈（lwIP、AT 指令等）。
 
-## ESP-IDF 特殊注意事项
+## ESP-IDF 特殊注意事项 {#esp-idf-特殊注意事项}
 
-### 内存规划
+### 内存规划 {#内存规划}
 
 | 组件 | 内存需求 | 建议分配位置 |
 |------|---------|-------------|
-| `tai_ctx_size()` | 依赖编译期缓冲配置，默认约 38 KB（调大 `TAI_FRAG_BUF_SIZE` 等缓冲后会相应增长） | 若平台支持，可优先考虑大块外部内存（如 ESP32-S3 PSRAM） |
+| `tai_ctx_size()` | 依赖编译期缓冲配置，默认约 38 KB（调大 `AGENTIC_KIT_TAI_FRAG_BUF_SIZE` 等缓冲后会相应增长，旋钮默认值见 `modules/rtc-tcp-client/include/tai_config_defaults.h`） | 若平台支持，可优先考虑大块外部内存（如 ESP32-S3 PSRAM） |
 | TLS 工作区 | ~30 KB | PSRAM |
 | 音频发送缓冲 | ~4-8 KB | 内部 SRAM |
 | 音频接收缓冲 | ~8-16 KB | 内部 SRAM 或 PSRAM |
-| FreeRTOS 任务栈 | ~4-8 KB per task | 内部 SRAM |
+| FreeRTOS 任务栈 | SDK worker 任务默认 6144 words ≈ 24 KB（`AGENTIC_KIT_PAL_FR_TASK_STACK_WORDS`，单位是字不是字节；TLS 握手在该任务上，勿按 4-8 KB 砍）；其他任务 ~4-8 KB | 内部 SRAM |
 
 ```c
 void *mem = heap_caps_malloc(tai_ctx_size(), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 ```
 
-### sdkconfig 推荐
+### sdkconfig 推荐 {#sdkconfig-推荐}
 
 ```ini
 CONFIG_ESP32S3_SPIRAM_SUPPORT=y
@@ -136,7 +136,7 @@ CONFIG_MBEDTLS_SSL_MAX_CONTENT_LEN=16384
 CONFIG_FREERTOS_HZ=1000
 ```
 
-### 任务优先级
+### 任务优先级 {#任务优先级}
 
 | 任务 | 优先级 |
 |------|--------|
@@ -144,15 +144,16 @@ CONFIG_FREERTOS_HZ=1000
 | RTC TCP Client 后台线程 | 中 (10-12) |
 | 应用主逻辑 | 中 (5-8) |
 
-## 通用注意事项
+## 通用注意事项 {#通用注意事项}
 
-- PAL `thread_create` 需要设置足够的栈大小；`pal_freertos.c` 默认使用 `PAL_FR_TASK_STACK_WORDS`（6144 words，32 位平台上约 24KB，可按平台内存情况调小或调大）
+- SDK 全部编译期旋钮（TAI 缓冲与调度、MQTT 超时与包大小、ATOP HTTP 缓冲、FreeRTOS 任务栈、日志级别）的默认值与说明按所属子系统存放：日志上限与集成方覆盖的统一挂载点在 `common/log.h`（SDK 每个编译单元都包含它），FreeRTOS 任务旋钮在 `pal/pal_config_defaults.h`，模块旋钮在各自 include/ 下——`modules/iot-client/include/iot_client_config_defaults.h`、`modules/rtc-tcp-client/include/tai_config_defaults.h`、`modules/tuya-ble/include/tuya_ble_config_defaults.h`（tuya-ble 目前仅一个旋钮：模块日志上限）。按产品覆盖任选其一（见 `common/log.h` 头注释；完整说明见[编译期旋钮](./compile-time-knobs)）：自己创建 `agentic_kit_config.h`（只写要改的 `#define`，无论旋钮属于哪个子系统都写在这一个文件里），把所在目录加进编译 SDK 源码的 target 的 include 路径（CMake：`target_include_directories(<target> PRIVATE <目录>)`）即可被自动捡起；沿用 `-D<宏>=<值>`；或用 `-DAGENTIC_KIT_USER_CONFIG='"my_opts.h"'` 指定任意文件名（无 `__has_include` 的工具链用这种）。注意：旋钮值必须对每个编译 SDK 源码的 target 保持一致
+- PAL `thread_create` 需要设置足够的栈大小；`pal_freertos.c` 默认使用 `AGENTIC_KIT_PAL_FR_TASK_STACK_WORDS`（6144 words，32 位平台上约 24KB，可按平台内存情况调小或调大）
 - SDK 内部通过 mbedTLS 处理 TLS，需要正确的系统时间用于证书验证；若未提供 CA 证书，TLS 连接可能退化为不校验证书的模式
 - `tcp_recv` 应支持阻塞/超时语义（后台线程会循环调用）
 - `tcp_poll` 用于检查套接字的可读/可写状态，需正确实现 events 位掩码
 - 如使用 Opus 编码，需额外集成 Opus 库
 
-### PAL I/O 返回值契约
+### PAL I/O 返回值契约 {#pal-io-返回值契约}
 
 PAL 的 TCP 接口必须严格遵循以下返回值约定（见 `pal.h`），否则 SDK 无法正确区分超时、对端关闭与致命错误：
 

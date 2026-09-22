@@ -195,7 +195,7 @@ static void usage(const char *argv0)
 "\n"
 "Other:\n"
 "  -a, --agent-code CODE     agent code   (default: product's default agent)\n"
-"  -v, --verbose             enable SDK debug logging\n"
+"  -v, --verbose             logs are compile-time: -DAGENTIC_KIT_LOG_LEVEL=N\n"
 "  -h, --help                this text\n",
         argv0, DEFAULT_DEVID, region_name(DEFAULT_REGION), env_name(DEFAULT_ENV),
         DEFAULT_BATTERY_DP,
@@ -693,7 +693,7 @@ static int tai_link_up(tai_ctx_t *ctx, demo_reconnect_t *r)
  * Deliberately deadline-driven rather than a fixed iteration count:
  * iot_client_process() DISCARDS its timeout argument (mqtt.c does
  * `(void)timeout_ms;`) and blocks for up to the compile-time
- * MQTT_RECV_TIMEOUT_MS -- 1000 ms, five times the 200 we pass. Counting
+ * AGENTIC_KIT_MQTT_RECV_TIMEOUT_MS -- 1000 ms, five times the 200 we pass. Counting
  * iterations therefore overshoots by 5x on an idle link. Overshoot here is
  * bounded by one recv budget instead. */
 static void pump_for(iot_client_t *iot, int seconds)
@@ -826,7 +826,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "iot_init_default failed\n");
         return 1;
     }
-    log_set_level(o.verbose ? LOG_DEBUG : LOG_WARN);   /* both SDKs share the facade */
+    /* Log volume is decided at compile time now; the default ceiling (4)
+     * emits everything. -v cannot change it anymore, so just say so. */
+    if (o.verbose)
+        fprintf(stderr, "-v: SDK log level is compile-time "
+                        "(-DAGENTIC_KIT_LOG_LEVEL=N); this build is already verbose\n");
 
     iot_client_config_t iot_cfg = {
         .region            = DEFAULT_REGION,
