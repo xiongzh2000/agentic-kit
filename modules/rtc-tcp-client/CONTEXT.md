@@ -196,8 +196,12 @@ leave a half-frame — so it returns `TAI_ERR_NET` (distinct from the pre-wire e
 is *not* rolled back). That is a synchronous error the caller acts on: an app sender should
 `tai_disconnect` + reconnect, and the worker's own periodic Ping is its TX health probe — a failed
 Ping send makes the worker fire one `on_disconnect(TRANSPORT, NET_ERROR)` (§6.3), which also catches
-a broken uplink while the app is idle. There is no separate "broken" latch; the return value is the
-signal. Higher-level senders compose Packets into an Event:
+a broken uplink while the app is idle. A failed transport write clears `connected`: later sends
+cannot append to a possibly incomplete Frame, and `tai_disconnect` skips SessionClose on that
+Connection while still joining the worker and releasing the transport. A send-lock-owned failure
+latch also rejects senders already queued on the lock; a fresh `tai_connect` resets it before
+ClientHello. The synchronous return
+value remains the caller's signal to clean up and reconnect. Higher-level senders compose Packets into an Event:
 
 - **Text** (`tai_send_text`): EventStart → Text (Stream flag ONE_SHOT, Data ID `TEXT_UP`) →
   EventPayloadsEnd → EventEnd.

@@ -1681,6 +1681,36 @@ static void test_sg_mcp_response(void)
  *     on_disconnect(TRANSPORT, NET_ERROR) — this is how an idle broken uplink
  *     (invisible to the RX-side checks) is surfaced.
  * ========================================================================= */
+static pthread_mutex_t queued_send_signal = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t queued_send_owner;
+static int queued_send_waiting;
+
+static void queued_send_lock(void *mutex)
+{
+    if (!pthread_equal(pthread_self(), queued_send_owner)) {
+        pthread_mutex_lock(&queued_send_signal);
+        queued_send_waiting = 1;
+        pthread_mutex_unlock(&queued_send_signal);
+    }
+    tai_pal_loopback()->mutex_lock(mutex);
+}
+
+static int queued_send_is_waiting(void)
+{
+    pthread_mutex_lock(&queued_send_signal);
+    int waiting = queued_send_waiting;
+    pthread_mutex_unlock(&queued_send_signal);
+    return waiting;
+}
+
+typedef struct { tai_ctx_t *ctx; int rc; } queued_send_args_t;
+static void *queued_chat_break(void *arg)
+{
+    queued_send_args_t *send = arg;
+    send->rc = tai_chat_break(send->ctx);
+    return NULL;
+}
+
 static void test_sg_send_failure(void)
 {
     SECTION("sg_send_failure");
@@ -1706,12 +1736,15 @@ static void test_sg_send_failure(void)
         tai_loopback_fail_send_after(1);
         uint8_t pcm[AGENTIC_KIT_TAI_FRAME_COALESCE_LIMIT]; memset(pcm, 0x42, sizeof(pcm));
         CHECK_EQ_INT(tai_send_audio_chunk(ctx, pcm, sizeof(pcm)), TAI_ERR_NET);
+        CHECK_EQ_INT(ctx->connected, 0);  /* failed write cannot carry another Frame */
 
         tai_loopback_fail_send_after(-1);
         sleep_ms(30);
         CHECK_EQ_INT(g_st.disconnect_calls, 0);   /* no SDK-initiated teardown */
 
+        (void)tai_loopback_pop_sent(tx, sizeof(tx));  /* discard the partial Frame */
         tai_disconnect(ctx);                       /* app-driven clean stop */
+        CHECK_EQ_INT(tai_loopback_pop_sent(tx, sizeof(tx)), 0); /* no goodbye on broken transport */
         CHECK_EQ_INT(g_st.disconnect_calls, 0);    /* clean stop fires nothing */
         tai_ctx_deinit(ctx);
     }
@@ -1722,16 +1755,36 @@ static void test_sg_send_failure(void)
         tai_ctx_t *ctx = setup_ctx(ctx_mem);
         CHECK(ctx != NULL);
         ctx->ping_interval_ms = 1000000;
+        pal_t gated_pal = *tai_pal_loopback();
+        gated_pal.mutex_lock = queued_send_lock;
+        queued_send_owner = pthread_self();
+        ctx->pal = &gated_pal; /* install before tai_connect starts its worker */
         CHECK_EQ_INT(tai_connect(ctx), TAI_OK);
         (void)tai_loopback_pop_sent(tx, sizeof(tx));
 
+        // Queue another sender after its connected check but before its lock.
+        tai_pal_loopback()->mutex_lock(ctx->mutex);
+        pthread_mutex_lock(&queued_send_signal);
+        queued_send_waiting = 0;
+        pthread_mutex_unlock(&queued_send_signal);
+        queued_send_args_t queued = { ctx, TAI_OK };
+        pthread_t sender;
+        CHECK_EQ_INT(pthread_create(&sender, NULL, queued_chat_break, &queued), 0);
+        CHECK(WAIT_FOR(queued_send_is_waiting(), 2000));
+
         tai_loopback_fail_send_after(0);   /* the control frame's first write fails */
         CHECK(tai_chat_break(ctx) != TAI_OK);
+        CHECK_EQ_INT(ctx->connected, 0);
         tai_loopback_fail_send_after(-1);
+        tai_pal_loopback()->mutex_unlock(ctx->mutex);
+        CHECK_EQ_INT(pthread_join(sender, NULL), 0);
+        CHECK_EQ_INT(queued.rc, TAI_ERR_NET);
+        CHECK_EQ_INT(tai_loopback_pop_sent(tx, sizeof(tx)), 0);
         sleep_ms(30);
         CHECK_EQ_INT(g_st.disconnect_calls, 0);
 
         tai_disconnect(ctx);
+        CHECK_EQ_INT(tai_loopback_pop_sent(tx, sizeof(tx)), 0);
         tai_ctx_deinit(ctx);
     }
 
@@ -2111,6 +2164,9 @@ static void test_disconnect_latency(void)
     /* Let the worker settle into its (capped) blocking recv on an idle link. */
     sleep_ms(150);
 
+    uint8_t tx[8192];
+    (void)tai_loopback_pop_sent(tx, sizeof(tx));
+
     uint64_t t0 = ctx->pal->time_ms();
     tai_disconnect(ctx);
     uint64_t elapsed = ctx->pal->time_ms() - t0;
@@ -2123,6 +2179,7 @@ static void test_disconnect_latency(void)
     CHECK(elapsed < cap + 2000U);
     /* Clean, app-requested disconnect must not deliver a transport callback. */
     CHECK_EQ_INT(g_st.disconnect_calls, 0);
+    CHECK(tai_loopback_pop_sent(tx, sizeof(tx)) > 0); /* healthy close still sends SessionClose */
 
     tai_ctx_deinit(ctx);
 }
