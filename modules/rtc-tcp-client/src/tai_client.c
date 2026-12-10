@@ -67,8 +67,17 @@ void tai_emit_disconnect(tai_ctx_t *ctx, uint8_t reason,
 /* Unified I/O helpers: dispatch to TLS or raw TCP based on disable_tls */
 static inline int ctx_io_send(tai_ctx_t *ctx, const uint8_t *buf, size_t len)
 {
+    // A sender can have passed its connected check before waiting on ctx_lock.
+    if (ctx->tx_failed) return TAI_ERR_NET;
     if (!ctx->disable_tls) {
         int r = tls_write(ctx->tls, buf, len, 10000);
+        /* A failed write may leave a partial Frame. No further Packet,
+         * including SessionClose, is safe on this Connection. The caller
+         * still owns tai_disconnect() and its worker join/resource cleanup. */
+        if (r != TLS_OK) {
+            ctx->tx_failed = 1;
+            ctx->connected = 0;
+        }
         return (r == TLS_OK) ? TAI_OK : TAI_ERR_NET;
     }
 
@@ -78,11 +87,17 @@ static inline int ctx_io_send(tai_ctx_t *ctx, const uint8_t *buf, size_t len)
     const uint64_t limit_ms = 3000;
     while (written < len) {
         uint64_t elapsed = ctx->pal->time_ms() - start;
-        if (elapsed >= limit_ms) return TAI_ERR_NET;
+        if (elapsed >= limit_ms) {
+            ctx->tx_failed = 1;
+            ctx->connected = 0;
+            return TAI_ERR_NET;
+        }
         int rc = ctx->pal->tcp_send(ctx->raw_tcp,
                                      buf + written, len - written,
                                      (uint32_t)(limit_ms - elapsed));
         if (rc > 0) { written += (size_t)rc; continue; }
+        ctx->tx_failed = 1;
+        ctx->connected = 0;
         return TAI_ERR_NET;  /* TAI_ERR_AGAIN here = budget exhausted */
     }
     return TAI_OK;
@@ -412,6 +427,7 @@ int tai_connect(tai_ctx_t *ctx)
 
     int rc;
     ctx->disconnect_emitted = 0;   /* re-arm single-point on_disconnect for this connection */
+    ctx->tx_failed = 0;            /* fresh transport permits ClientHello before connected=1 */
 
     TAI_LOGI(ctx->pal, TAG, "connecting to %s:%u", ctx->host, ctx->port);
 

@@ -195,6 +195,7 @@ struct tai_ctx {
 
     /* Session state */
     uint8_t  connected;
+    uint8_t  tx_failed;                  /* send-lock-owned: no writes after a partial Frame */
     uint8_t  session_open;
     uint8_t  event_open;
     uint8_t  disconnect_emitted;         /* single-point: terminal on_disconnect fired this connection */

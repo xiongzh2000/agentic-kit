@@ -1,0 +1,41 @@
+diff --git a/modules/iot-client/test/iot_role_test.c b/modules/iot-client/test/iot_role_test.c
+index b26efa6..5ea3b1d 100644
+--- a/modules/iot-client/test/iot_role_test.c
++++ b/modules/iot-client/test/iot_role_test.c
+@@ -17,6 +17,28 @@ static const pal_t g_test_pal = { .malloc = t_malloc, .free = t_free };
+ static int g_fail = 0;
+ #define CHECK(cond, msg) do { if (!(cond)) { printf("  FAIL: %s\n", msg); g_fail = 1; } } while (0)
+ 
++static int body_has(const char *body, const char *needle) { return strstr(body, needle) != NULL; }
++
++static void test_build_edit_body(void)
++{
++    /* 只改 role_name + speed, lang/timbre 不改; need_bind=true */
++    iot_role_edit_t e = { .role_name = "新名字", .use_lang_code = NULL,
++                          .use_timbre_id = NULL, .set_speed = true, .speed = 1.5 };
++    char *b = iot_role_codec_build_edit_body("r1", &e, true);
++    CHECK(b != NULL, "body not null");
++    CHECK(b && body_has(b, "\"roleId\":\"r1\""), "has roleId");
++    CHECK(b && body_has(b, "\"roleName\":\"新名字\""), "has roleName");
++    CHECK(b && body_has(b, "\"speed\":\"1.50\""), "speed is string");
++    CHECK(b && body_has(b, "\"needBind\":true"), "has needBind");
++    CHECK(b && !body_has(b, "useLangCode"), "no useLangCode when NULL");
++    CHECK(b && !body_has(b, "useTimbreId"), "no useTimbreId when NULL");
++    if (b) cJSON_free(b);
++
++    /* plan_edit 决策 */
++    CHECK(iot_role_codec_plan_edit(IOT_ROLE_BIND_TEMPLATE) == IOT_ROLE_PLAN_FORK, "template→fork");
++    CHECK(iot_role_codec_plan_edit(IOT_ROLE_BIND_CUSTOM) == IOT_ROLE_PLAN_UPDATE, "custom→update");
++}
++
+ static void test_parse_role(void)
+ {
+     const char *j = "{\"roleId\":\"r1\",\"templateId\":\"t1\",\"bindRoleType\":1,"
+@@ -87,6 +109,7 @@ static void test_parse_lang_and_timbre(void)
+ 
+ int main(void)
+ {
++    printf("test_build_edit_body\n"); test_build_edit_body();
+     printf("test_parse_role\n");        test_parse_role();
+     printf("test_parse_role_list\n"); test_parse_role_list();
+     printf("test_parse_lang_and_timbre\n"); test_parse_lang_and_timbre();
