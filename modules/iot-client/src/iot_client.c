@@ -761,9 +761,26 @@ IOT_API int iot_client_get_binding_status(iot_client_t *client, iot_binding_stat
 
 IOT_API int iot_client_connect(iot_client_t *client)
 {
-    /* No NULL guard, like its neighbour below: iot_client_message_connect()
-     * already rejects NULL (along with a missing url/devid) with the same
-     * OPRT_INVALID_PARAMETER, so a guard here could only duplicate it. */
+    if (!client || client->devid[0] == '\0') {
+        return OPRT_INVALID_PARAMETER;
+    }
+
+    /* Init can outlive a failed IoT-DNS request without a broker URL. Retry
+     * discovery on the app's next explicit connect, keeping the client and
+     * its credentials stable. A resolved broker adds no discovery overhead. */
+    if (client->mqtt_url[0] == '\0') {
+        IOT_LOGI("MQTT endpoint unresolved; querying IoT DNS before connect");
+        int ret = iot_client_dns_resolve(client);
+        if (ret != OPRT_OK) {
+            IOT_LOGW("MQTT endpoint discovery failed: %d; retry on next connect", ret);
+            return ret;
+        }
+        if (client->mqtt_url[0] == '\0') {
+            IOT_LOGW("IoT DNS returned no MQTT endpoint; retry on next connect");
+            return OPRT_COMMUNICATION_ERROR;
+        }
+    }
+
     return iot_client_message_connect(client);
 }
 

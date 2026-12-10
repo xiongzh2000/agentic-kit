@@ -422,18 +422,25 @@ IOT_API void iot_client_deinit(iot_client_t *client);
  * @brief Connect to the MQTT broker and subscribe to the device's inbound topic.
  *
  * Needed on two paths: after an init/activation that set `mqtt_disable_auto_connect`
- * false, and to re-establish a link that dropped (pair it with
+ * true, and to re-establish a link that dropped (pair it with
  * iot_client_disconnect() in the app's reconnect loop).
  *
- * There is no automatic retry and no automatic CA refresh: a TLS failure comes
+ * If init/activation could not resolve a broker, this call makes one IoT-DNS
+ * request using the saved region, environment and device identity. Discovery
+ * failure leaves the client valid; the app may back off and call again. A
+ * resolved broker is reused without another discovery request.
+ *
+ * There is no automatic MQTT retry and no automatic CA refresh: a TLS failure comes
  * straight back as OPRT_TLS_HANDSHAKE_FAILED. Cert recovery belongs to the app
  * -- on that error code, re-fetch the CA with iot_get_ca_certificate() and
  * reassign client->cacert before reconnecting, or a reconnect loop will retry
  * the same doomed handshake forever after a broker cert rotation. See
  * examples/posix/dp-management/ for the shape of that loop.
  *
- * @param client Pointer to iot_client_t instance (must have mqtt_url and devid set)
- * @return OPRT_OK on success, OPRT_INVALID_PARAMETER if client/url/devid is missing
+ * @param client Pointer to an activated iot_client_t instance (devid must be set)
+ * @return OPRT_OK on success; OPRT_INVALID_PARAMETER for a missing client/devid;
+ *         discovery/transport error on failure, including OPRT_COMMUNICATION_ERROR
+ *         if discovery returned no MQTT endpoint.
  */
 IOT_API int iot_client_connect(iot_client_t *client);
 

@@ -473,9 +473,9 @@ int tai_proto_build_mcp_hdr(tai_ctx_t *ctx, uint8_t *buf, size_t buf_size)
  * ========================================================================= */
 /* Latch the turn id (attr 61) into ctx->rx_event_id to back msg->event_id.
  * A packet that carries attr 61 updates it; a packet WITHOUT one INHERITS the
- * current value (it is NOT reset to ""). The EVENT case clears it right after
- * firing EVT_END, and tai_disconnect clears it on teardown — so one turn id
- * persists across that turn's audio/text packets and never leaks into the next. */
+ * current value (it is NOT reset to ""). START selects the media turn; other
+ * control packets expose their own ID only during the event callback. A matching
+ * END clears the media turn, and tai_disconnect clears it on teardown. */
 static void latch_event_id(tai_ctx_t *ctx,
                            const tai_attr_t *attrs, int attr_count)
 {
@@ -658,9 +658,12 @@ static int media_audio(tai_ctx_t *ctx,
     parse_audio_params_once(ctx, attrs, attr_count);
 
     latch_event_id(ctx, attrs, attr_count);
-    /* Header-only STARTs still establish the server-time playback boundary. */
+    /* Empty boundaries carry stream state even without audio bytes. In
+     * particular END must reach the player so it can distinguish a complete
+     * stream from a truncated one; draining an empty body emits no callback. */
     if (payload_len == 8 &&
-        (stream_flag == TAI_STREAM_START || stream_flag == TAI_STREAM_ONE_SHOT)) {
+        (stream_flag == TAI_STREAM_START || stream_flag == TAI_STREAM_ONE_SHOT ||
+         stream_flag == TAI_STREAM_END)) {
         emit_audio(ctx, payload + 8, 0, stream_flag, data_id, ts_ms);
     }
     if (ctx->on_audio) {
@@ -777,15 +780,26 @@ int tai_proto_dispatch(tai_ctx_t *ctx,
             break;
         }
 
-        if (evt_type == TAI_EVT_END) {
-            ctx->event_open = 0;
-        }
-
+        /* Control packets carry their own event ID. A delayed ChatBreak,
+         * END or independent MCP response must not replace the media turn
+         * established by the latest START: following media may omit attr 61. */
+        char media_event_id[sizeof(ctx->rx_event_id)];
+        memcpy(media_event_id, ctx->rx_event_id, sizeof(media_event_id));
         latch_event_id(ctx, attrs, attr_count);
+        int ends_media = evt_type == TAI_EVT_END &&
+                         strcmp(media_event_id, ctx->rx_event_id) == 0;
+        if (evt_type == TAI_EVT_END &&
+            (ends_media || strcmp(ctx->event_id, ctx->rx_event_id) == 0))
+            ctx->event_open = 0;
         emit_event(ctx, evt_type, evt_data, evt_data_len,
                    tai_attr_find(attrs, attr_count, TAI_ATTR_USER_DATA));
-        if (evt_type == TAI_EVT_END)
-            ctx->rx_event_id[0] = '\0';   /* turn over: clear after firing END */
+        if (evt_type == TAI_EVT_START) {
+            /* START selects the media turn, including cloud VAD child IDs. */
+        } else if (ends_media) {
+            ctx->rx_event_id[0] = '\0';
+        } else {
+            memcpy(ctx->rx_event_id, media_event_id, sizeof(media_event_id));
+        }
         break;
     }
 
